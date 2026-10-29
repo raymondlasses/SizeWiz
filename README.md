@@ -56,11 +56,20 @@ Satisfying website upload constraints (e.g. *"Max dimensions: 1920x1080"* or *"M
   * **Single-Axis Mode**: Leave either width or height blank to scale based purely on a single dimension.
 * **Smart Skip Logic**: If an image already obeys the requested bounds, SizeWiz skips it without creating redundant duplicates.
 * **Collision Protection**: If `photo_down.png` already exists, SizeWiz appends incrementing counters (`photo_down_1.png`, `photo_down_2.png`).
-* **Bundle in Folder**: When 2 or more images are selected, an optional `"Bundle in folder"` checkbox groups all outputs into a clean `./SizeWiz/` subfolder.
+* **Interactive Drag-to-Scrub & Micro-Adjustments**:
+  * **Vertical Mouse Scrubbing**: Click inside either dimension box and drag up or down to dynamically increment or decrement values.
+  * **Acceleration Scaling**: Gentle drags provide precise 1-pixel steps, while faster drags accelerate to allow jumping between large resolutions instantly.
+  * **Stylized Stepper Arrows**: Right-aligned `▲` and `▼` micro-buttons for exact adjustments, featuring hold-to-repeat for continuous incrementing/decrementing.
+* **Customizable Bundle Subfolder**: When 2 or more images are selected, ticking `"Bundle in folder"` reveals an adjacent input field to specify any custom subfolder name (default: `./SizeWiz/`).
+* **Seamless Background Auto-Updater**:
+  * Automatically checks GitHub Releases for new updates without blocking or delaying application launch.
+  * Subtle `Version 1.0.0` footer transforms into `[✓] Update to vX.X.X` when a release is ready.
+  * **Frictionless Workflow**: Resizes your images *first*, then seamlessly downloads `SizeWiz_vX_Setup.exe` and updates the app in-place over the current installation directory.
 * **Format Support**: Native handling for **JPG, JPEG, PNG (with alpha), WEBP (with alpha), and AVIF** with automatic EXIF orientation preservation.
 * **Modern Windows 11 UI**:
   * Automatically follows your Windows system theme (Dark / Light mode).
   * Blended caption title bar matching the window background via Windows DWM API.
+  * Jitter-free layout: toggling between `Downscale` and `Upscale` never shifts the line length or moves the text.
   * Compact footprint (`340 × 320 px`) with no awkward blank gaps.
   * Blue glow visual feedback when dragging images over the window.
   * Dynamic action button: `Resize (N images)` with smooth auto-close on finish.

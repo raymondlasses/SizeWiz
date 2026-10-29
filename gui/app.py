@@ -16,7 +16,15 @@ except ImportError:
 
 from core.config import load_config, save_config
 from core.resizer import process_image, SUPPORTED_EXTENSIONS
+from core.version import VERSION
+from core.updater import (
+    ReleaseInfo,
+    check_for_updates,
+    download_release_asset,
+    launch_installer
+)
 from gui.window_utils import apply_titlebar_styling
+from gui.widgets import ScrubbableNumberEntry, DimensionLabel
 
 ctk.set_appearance_mode("system")
 ctk.set_default_color_theme("blue")
@@ -72,6 +80,12 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             self._filter_and_add_files(initial_files)
 
         self.config = load_config()
+        self.update_info: Optional[ReleaseInfo] = None
+        self.update_var = ctk.BooleanVar(value=True)
+
+        # Run background update check if enabled
+        if self.config.get("check_for_updates", True):
+            threading.Thread(target=self._check_for_updates_bg, daemon=True).start()
 
         # Window Setup - identical fixed size for both drop and resize screens
         self.title("")  # Clean title bar without text
@@ -250,6 +264,31 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         self.formats_label.pack(pady=(0, 12))
         self.formats_label.bind("<Button-1>", lambda e: self._on_browse_click())
 
+        # Drop UI Footer: Version & Direct Update Link
+        self.drop_footer = ctk.CTkFrame(self.container, fg_color="transparent")
+        self.drop_footer.pack(fill="x", pady=(2, 0))
+
+        if self.update_info:
+            ver_text = f"⚡ Update to {self.update_info.tag_name}"
+            ver_color = "#3b8ed0"
+            ver_cursor = "hand2"
+        else:
+            ver_text = f"Version {VERSION}"
+            ver_color = "#888888"
+            ver_cursor = ""
+
+        self.drop_version_label = ctk.CTkLabel(
+            self.drop_footer,
+            text=ver_text,
+            font=ctk.CTkFont(family="Segoe UI", size=10),
+            text_color=ver_color,
+            anchor="e",
+            cursor=ver_cursor
+        )
+        self.drop_version_label.pack(side="right")
+        if self.update_info:
+            self.drop_version_label.bind("<Button-1>", lambda e: self._on_direct_update_click())
+
     def _on_browse_click(self):
         selected = filedialog.askopenfilenames(
             title="Select image(s) to resize",
@@ -273,14 +312,42 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
 
     def _build_main_ui(self):
         # 1. BOTTOM-DOCKING: Pack bottom elements first to guarantee visibility
+        self.footer_frame = ctk.CTkFrame(self.container, fg_color="transparent")
+        self.footer_frame.pack(side="bottom", fill="x", pady=(2, 0))
+
         self.status_label = ctk.CTkLabel(
-            self.container,
+            self.footer_frame,
             text="",
             font=ctk.CTkFont(family="Segoe UI", size=11),
             text_color="gray",
-            height=14
+            height=16,
+            anchor="w"
         )
-        self.status_label.pack(side="bottom", fill="x", pady=(1, 0))
+        self.status_label.pack(side="left", fill="x", expand=True)
+
+        self.version_label = ctk.CTkLabel(
+            self.footer_frame,
+            text=f"Version {VERSION}",
+            font=ctk.CTkFont(family="Segoe UI", size=10),
+            text_color="#888888",
+            anchor="e"
+        )
+
+        self.update_checkbox = ctk.CTkCheckBox(
+            self.footer_frame,
+            text="",
+            variable=self.update_var,
+            font=ctk.CTkFont(family="Segoe UI", size=10),
+            checkbox_width=14,
+            checkbox_height=14,
+            corner_radius=3
+        )
+
+        if self.update_info:
+            self.update_checkbox.configure(text=f"Update to {self.update_info.tag_name}")
+            self.update_checkbox.pack(side="right")
+        else:
+            self.version_label.pack(side="right")
 
         self.resize_button = ctk.CTkButton(
             self.container,
@@ -290,19 +357,39 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             corner_radius=8,
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold")
         )
-        self.resize_button.pack(side="bottom", fill="x", pady=(6, 0))
+        self.resize_button.pack(side="bottom", fill="x", pady=(6, 2))
 
-        # Bundle in folder Checkbox (visible when >= 2 files)
+        # Bundle in folder Row (visible when >= 2 files) - fixed height prevents vertical shifting
+        self.bundle_frame = ctk.CTkFrame(self.container, fg_color="transparent", height=30)
+        self.bundle_frame.pack_propagate(False)
+
         self.bundle_var = ctk.BooleanVar(value=self.config.get("bundle_in_folder", False))
         self.bundle_checkbox = ctk.CTkCheckBox(
-            self.container,
+            self.bundle_frame,
             text="Bundle in folder",
             variable=self.bundle_var,
+            command=self._on_bundle_toggle,
             font=ctk.CTkFont(family="Segoe UI", size=12),
             checkbox_width=18,
             checkbox_height=18,
             corner_radius=5
         )
+        self.bundle_checkbox.pack(side="left")
+
+        saved_folder_name = self.config.get("bundle_folder_name", "SizeWiz")
+        self.bundle_folder_entry = ctk.CTkEntry(
+            self.bundle_frame,
+            width=115,
+            height=26,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            placeholder_text="SizeWiz"
+        )
+        self.bundle_folder_entry.insert(0, saved_folder_name)
+        self.bundle_folder_entry.bind("<KeyRelease>", lambda e: self._save_current_dimensions())
+
+        if self.bundle_var.get():
+            self.bundle_folder_entry.pack(side="left", padx=(8, 0))
+
         self._update_bundle_visibility()
 
         # 2. TOP-DOCKING: Header, switch, and dimension entries (snug, no blank gaps)
@@ -325,50 +412,50 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         self.mode_switch.set(saved_mode)
         self.mode_switch.pack(side="top", fill="x", pady=(0, 8))
 
-        # Input Dimension Boxes Grid
+        # Input Dimension Boxes Grid - guaranteed equal 50%/50% width
         inputs_frame = ctk.CTkFrame(self.container, fg_color="transparent")
         inputs_frame.pack(side="top", fill="x", pady=(0, 6))
+        inputs_frame.grid_columnconfigure(0, weight=1, uniform="dim_col")
+        inputs_frame.grid_columnconfigure(1, weight=1, uniform="dim_col")
 
-        # Width
+        # Width Column
         self.width_col = ctk.CTkFrame(inputs_frame, fg_color="transparent")
-        self.width_col.pack(side="left", fill="both", expand=True, padx=(0, 4))
+        self.width_col.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
 
-        self.width_label = ctk.CTkLabel(
+        self.width_label = DimensionLabel(
             self.width_col,
-            text="Max Width (px)",
-            font=ctk.CTkFont(family="Segoe UI", size=11),
-            anchor="w"
+            mode=self.config.get("mode", "downscale"),
+            dimension="Width (px)"
         )
         self.width_label.pack(fill="x", pady=(0, 1))
 
-        self.width_entry = ctk.CTkEntry(
+        self.width_entry = ScrubbableNumberEntry(
             self.width_col,
             height=32,
-            corner_radius=6,
-            font=ctk.CTkFont(family="Segoe UI", size=13),
-            placeholder_text="Width (optional)"
+            placeholder_text="Width (optional)",
+            on_change=self._validate_inputs,
+            on_commit=self._save_current_dimensions
         )
         self.width_entry.pack(fill="x")
         self.width_entry.bind("<KeyRelease>", lambda e: self._validate_inputs())
 
-        # Height
+        # Height Column
         self.height_col = ctk.CTkFrame(inputs_frame, fg_color="transparent")
-        self.height_col.pack(side="right", fill="both", expand=True, padx=(4, 0))
+        self.height_col.grid(row=0, column=1, sticky="nsew", padx=(5, 0))
 
-        self.height_label = ctk.CTkLabel(
+        self.height_label = DimensionLabel(
             self.height_col,
-            text="Max Height (px)",
-            font=ctk.CTkFont(family="Segoe UI", size=11),
-            anchor="w"
+            mode=self.config.get("mode", "downscale"),
+            dimension="Height (px)"
         )
         self.height_label.pack(fill="x", pady=(0, 1))
 
-        self.height_entry = ctk.CTkEntry(
+        self.height_entry = ScrubbableNumberEntry(
             self.height_col,
             height=32,
-            corner_radius=6,
-            font=ctk.CTkFont(family="Segoe UI", size=13),
-            placeholder_text="Height (optional)"
+            placeholder_text="Height (optional)",
+            on_change=self._validate_inputs,
+            on_commit=self._save_current_dimensions
         )
         self.height_entry.pack(fill="x")
         self.height_entry.bind("<KeyRelease>", lambda e: self._validate_inputs())
@@ -385,13 +472,20 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         else:
             return f"Resize ({count} images)"
 
+    def _on_bundle_toggle(self):
+        if self.bundle_var.get():
+            self.bundle_folder_entry.pack(side="left", padx=(8, 0))
+        else:
+            self.bundle_folder_entry.pack_forget()
+        self._save_current_dimensions()
+
     def _update_bundle_visibility(self):
         if len(self.files) >= 2:
-            if not self.bundle_checkbox.winfo_ismapped():
-                self.bundle_checkbox.pack(side="bottom", anchor="w", pady=(4, 4))
+            if not self.bundle_frame.winfo_manager():
+                self.bundle_frame.pack(side="bottom", anchor="w", pady=(4, 4))
         else:
-            if self.bundle_checkbox.winfo_ismapped():
-                self.bundle_checkbox.pack_forget()
+            if self.bundle_frame.winfo_manager():
+                self.bundle_frame.pack_forget()
 
     def _update_file_count_display(self):
         self._update_bundle_visibility()
@@ -417,36 +511,16 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             self._set_entry(self.width_entry, self.config.get("upscale_min_w", "800"))
             self._set_entry(self.height_entry, self.config.get("upscale_min_h", "800"))
 
-    def _set_entry(self, entry: ctk.CTkEntry, value: str):
-        entry.delete(0, "end")
-        if value:
-            entry.insert(0, str(value))
+    def _set_entry(self, entry, value: str):
+        entry.set_value(str(value) if value else "")
 
     def _validate_inputs(self):
         """
         Ensures at least one of the 2 fields has a valid positive integer value.
         If both are blank/invalid, the resize button is grayed out.
         """
-        w_val = None
-        h_val = None
-
-        w_str = self.width_entry.get().strip()
-        if w_str:
-            try:
-                val = int(w_str)
-                if val > 0:
-                    w_val = val
-            except ValueError:
-                pass
-
-        h_str = self.height_entry.get().strip()
-        if h_str:
-            try:
-                val = int(h_str)
-                if val > 0:
-                    h_val = val
-            except ValueError:
-                pass
+        w_val = self.width_entry.get_value()
+        h_val = self.height_entry.get_value()
 
         has_valid_dimension = (w_val is not None) or (h_val is not None)
         has_files = len(self.files) > 0
@@ -478,6 +552,8 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             self.config["upscale_min_h"] = h_text
 
         self.config["bundle_in_folder"] = self.bundle_var.get()
+        if hasattr(self, "bundle_folder_entry"):
+            self.config["bundle_folder_name"] = self.bundle_folder_entry.get().strip() or "SizeWiz"
         save_config(self.config)
 
     def _on_resize_click(self):
@@ -488,46 +564,44 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         self._save_current_dimensions()
 
         mode = self.mode_switch.get().lower()
-        w_val = None
-        h_val = None
-        try:
-            w_str = self.width_entry.get().strip()
-            if w_str:
-                w_val = int(w_str)
-        except ValueError:
-            pass
-
-        try:
-            h_str = self.height_entry.get().strip()
-            if h_str:
-                h_val = int(h_str)
-        except ValueError:
-            pass
+        w_val = self.width_entry.get_value()
+        h_val = self.height_entry.get_value()
 
         if not w_val and not h_val:
             self._validate_inputs()
             return
 
         bundle = self.bundle_var.get() if len(self.files) >= 2 else False
+        folder_name = self.bundle_folder_entry.get().strip() or "SizeWiz" if hasattr(self, "bundle_folder_entry") else "SizeWiz"
 
         self.resize_button.configure(state="disabled", text="Resizing...")
         self.status_label.configure(text="Processing images...", text_color="gray")
 
         thread = threading.Thread(
             target=self._process_batch_thread,
-            args=(self.files, mode, w_val, h_val, bundle),
+            args=(self.files, mode, w_val, h_val, bundle, folder_name),
             daemon=True
         )
         thread.start()
 
-    def _process_batch_thread(self, files: List[Path], mode: str, w: Optional[int], h: Optional[int], bundle: bool):
+    def _process_batch_thread(
+        self,
+        files: List[Path],
+        mode: str,
+        w: Optional[int],
+        h: Optional[int],
+        bundle: bool,
+        folder_name: str
+    ):
         from concurrent.futures import ThreadPoolExecutor
 
         resized_count = 0
         skipped_count = 0
 
         if len(files) == 1:
-            res = process_image(files[0], mode, w, h, bundle_in_folder=bundle)
+            res = process_image(
+                files[0], mode, w, h, bundle_in_folder=bundle, bundle_folder_name=folder_name
+            )
             if res.status == "resized":
                 resized_count = 1
             elif res.status == "skipped":
@@ -536,7 +610,15 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             max_workers = min(len(files), os.cpu_count() or 4)
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
                 futures = [
-                    executor.submit(process_image, f, mode, w, h, bundle_in_folder=bundle)
+                    executor.submit(
+                        process_image,
+                        f,
+                        mode,
+                        w,
+                        h,
+                        bundle_in_folder=bundle,
+                        bundle_folder_name=folder_name
+                    )
                     for f in files
                 ]
                 for future in futures:
@@ -552,6 +634,16 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         self.after(0, lambda: self._on_batch_complete(resized_count, skipped_count, len(files)))
 
     def _on_batch_complete(self, resized: int, skipped: int, total: int):
+        # Post-resize auto-update handoff
+        if self.update_info and self.update_var.get():
+            self.status_label.configure(
+                text=f"Done! ({resized} resized) — Updating to {self.update_info.tag_name}...",
+                text_color="#3b8ed0"
+            )
+            self.resize_button.configure(text="Updating SizeWiz...", state="disabled")
+            self._start_update_download()
+            return
+
         self.status_label.configure(
             text=f"Done! ({resized} resized, {skipped} skipped)",
             text_color="#2ecc71"
@@ -560,3 +652,96 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
 
         # Smooth auto-close after 0.7 seconds
         self.after(700, self.destroy)
+
+    # --- Auto-Updater Handlers ---
+    def _check_for_updates_bg(self):
+        """Runs in background thread upon application launch."""
+        try:
+            info = check_for_updates(current_version=VERSION)
+            if info:
+                self.after(0, lambda: self._on_update_found(info))
+        except Exception:
+            pass
+
+    def _on_update_found(self, info: ReleaseInfo):
+        """Called on main GUI thread when a new release is detected."""
+        self.update_info = info
+
+        # Update main resize UI footer
+        if hasattr(self, "update_checkbox") and hasattr(self, "version_label"):
+            if self.version_label.winfo_manager():
+                self.version_label.pack_forget()
+            self.update_checkbox.configure(text=f"Update to {info.tag_name}")
+            if not self.update_checkbox.winfo_manager():
+                self.update_checkbox.pack(side="right")
+
+        # Update standalone drop UI footer
+        if hasattr(self, "drop_version_label"):
+            self.drop_version_label.configure(
+                text=f"⚡ Update to {info.tag_name}",
+                text_color="#3b8ed0",
+                cursor="hand2"
+            )
+            self.drop_version_label.bind("<Button-1>", lambda e: self._on_direct_update_click())
+
+    def _on_direct_update_click(self):
+        """Direct update trigger from standalone drop screen."""
+        if hasattr(self, "drop_version_label"):
+            self.drop_version_label.configure(text="Downloading update...", cursor="")
+        self._start_update_download()
+
+    def _start_update_download(self):
+        """Downloads release setup installer in background and launches installation handoff."""
+        def _worker():
+            try:
+                if not self.update_info or not self.update_info.download_url:
+                    # Fallback to browser if no installer asset found in release
+                    import webbrowser
+                    webbrowser.open(self.update_info.html_url if self.update_info else f"https://github.com/raymondlasses/SizeWiz/releases")
+                    self.after(500, self.destroy)
+                    return
+
+                def _progress(pct):
+                    self.after(0, lambda: self._update_download_progress(pct))
+
+                installer_path = download_release_asset(
+                    self.update_info.download_url,
+                    progress_callback=_progress
+                )
+
+                if getattr(sys, "frozen", False):
+                    app_dir = Path(sys.executable).parent
+                else:
+                    app_dir = Path(__file__).resolve().parent.parent
+
+                self.after(0, lambda: self._set_installing_status())
+                launch_installer(installer_path, current_app_dir=app_dir)
+                time.sleep(0.3)
+                self.after(0, self.destroy)
+
+            except Exception as e:
+                self.after(0, lambda: self._set_update_error(str(e)))
+                self.after(2500, self.destroy)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _update_download_progress(self, pct: float):
+        if hasattr(self, "status_label") and self.status_label.winfo_exists():
+            self.status_label.configure(
+                text=f"Downloading update: {pct:.0f}%",
+                text_color="#3b8ed0"
+            )
+        if hasattr(self, "drop_version_label") and self.drop_version_label.winfo_exists():
+            self.drop_version_label.configure(text=f"Downloading: {pct:.0f}%")
+
+    def _set_installing_status(self):
+        if hasattr(self, "status_label") and self.status_label.winfo_exists():
+            self.status_label.configure(text="Installing update...", text_color="#2ecc71")
+        if hasattr(self, "drop_version_label") and self.drop_version_label.winfo_exists():
+            self.drop_version_label.configure(text="Installing update...")
+
+    def _set_update_error(self, err: str):
+        if hasattr(self, "status_label") and self.status_label.winfo_exists():
+            self.status_label.configure(text=f"Update failed: {err}", text_color="#e74c3c")
+        if hasattr(self, "drop_version_label") and self.drop_version_label.winfo_exists():
+            self.drop_version_label.configure(text="Update failed")

@@ -3,6 +3,7 @@ import sys
 import winreg
 from pathlib import Path
 import ctypes
+from core.version import VERSION
 
 IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp", ".avif"]
 APPLIES_TO_FILTER = " OR ".join([f"System.FileExtension:={ext}" for ext in IMAGE_EXTENSIONS])
@@ -41,7 +42,12 @@ def create_shortcut(target_exe: Path, shortcut_path: Path, description: str = "S
             f"$s.IconLocation = '{icon_loc}'; "
             f"$s.Save()"
         )
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], check=False)
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
+            check=False,
+            creationflags=flags
+        )
 
 def safe_delete_value(key, val_name):
     try:
@@ -168,7 +174,7 @@ def register_uninstall_entry(target_dir: Path, target_exe: Path):
     uninstall_key_path = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\SizeWiz"
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, uninstall_key_path) as key:
         winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, "SizeWiz")
-        winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, "1.0.0")
+        winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, VERSION)
         winreg.SetValueEx(key, "Publisher", 0, winreg.REG_SZ, "SizeWiz")
         winreg.SetValueEx(key, "InstallLocation", 0, winreg.REG_SZ, str(target_dir))
         winreg.SetValueEx(key, "UninstallString", 0, winreg.REG_SZ, f'"{str(target_exe)}" --uninstall')

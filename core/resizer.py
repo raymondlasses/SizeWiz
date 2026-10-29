@@ -1,4 +1,5 @@
 import os
+import re
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Optional, Tuple, NamedTuple, Any
@@ -122,10 +123,19 @@ def calculate_target_dimensions(
     return None
 
 
+def sanitize_folder_name(name: Optional[str]) -> str:
+    """Sanitizes folder name by stripping characters prohibited on Windows filesystems."""
+    if not name:
+        return "SizeWiz"
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '', str(name)).strip(". ")
+    return cleaned if cleaned else "SizeWiz"
+
+
 def get_available_output_path(
     source_path: Path,
     mode: str,
-    bundle_in_folder: bool
+    bundle_in_folder: bool,
+    bundle_folder_name: str = "SizeWiz"
 ) -> Path:
     """
     Generates a unique destination path adhering to naming rules and collision counters.
@@ -134,7 +144,8 @@ def get_available_output_path(
       If photo_down.png exists -> photo_down_1.png -> photo_down_2.png
     """
     suffix_tag = "down" if mode == "downscale" else "upsc"
-    parent_dir = source_path.parent / "SizeWiz" if bundle_in_folder else source_path.parent
+    clean_folder = sanitize_folder_name(bundle_folder_name)
+    parent_dir = source_path.parent / clean_folder if bundle_in_folder else source_path.parent
     parent_dir.mkdir(parents=True, exist_ok=True)
 
     stem = source_path.stem
@@ -158,6 +169,7 @@ def process_image(
     target_w: Optional[int],
     target_h: Optional[int],
     bundle_in_folder: bool = False,
+    bundle_folder_name: str = "SizeWiz",
     engine: Optional[BaseResizerEngine] = None
 ) -> ResizeResult:
     """Processes a single image file."""
@@ -192,7 +204,9 @@ def process_image(
             # Perform the resize
             resized_img = engine.resize(img, target_size, mode=mode)
 
-            output_path = get_available_output_path(source_path, mode, bundle_in_folder)
+            output_path = get_available_output_path(
+                source_path, mode, bundle_in_folder, bundle_folder_name
+            )
 
             # Preserve format and metadata
             ext = source_path.suffix.lower()

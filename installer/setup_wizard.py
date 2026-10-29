@@ -80,6 +80,82 @@ def get_desktop_shortcut_path() -> Path:
     return Path.home() / "Desktop" / "SizeWiz.lnk"
 
 
+def perform_install(
+    source_dir: Path,
+    target_dir: Path,
+    open_with: bool = True,
+    start_menu: bool = True,
+    desktop: bool = True
+) -> tuple[bool, str]:
+    """Extracts application payload and registers system integrations."""
+    try:
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target_exe = target_dir / "SizeWiz.exe"
+
+        # If re-installing / updating, ensure old SizeWiz instance is closed cleanly
+        if sys.platform == "win32":
+            try:
+                import subprocess
+                flags = subprocess.CREATE_NO_WINDOW
+                subprocess.run(
+                    ["taskkill", "/F", "/IM", "SizeWiz.exe"],
+                    capture_output=True,
+                    creationflags=flags
+                )
+            except Exception:
+                pass
+            time.sleep(0.2)
+
+        meipass = getattr(sys, "_MEIPASS", None)
+        base_search = Path(meipass) if meipass else source_dir
+        payload_zip = base_search / "sizewiz_payload.zip"
+
+        if payload_zip.exists():
+            import zipfile
+            with zipfile.ZipFile(payload_zip, "r") as zf:
+                zf.extractall(target_dir)
+        elif (base_search / "SizeWiz.exe").exists():
+            shutil.copy2(base_search / "SizeWiz.exe", target_exe)
+        else:
+            for item in source_dir.iterdir():
+                if item.name in (".git", ".gemini", "tests", "dist", "build", "__pycache__"):
+                    continue
+                dest = target_dir / item.name
+                if item.is_dir():
+                    shutil.copytree(item, dest, dirs_exist_ok=True)
+                elif item.is_file():
+                    shutil.copy2(item, dest)
+
+        target_icon = target_dir / "icon.ico"
+        if not target_icon.exists():
+            src_icon = base_search / "assets" / "icon.ico"
+            if not src_icon.exists():
+                src_icon = base_search / "icon.ico"
+            if src_icon.exists():
+                try:
+                    shutil.copy2(src_icon, target_icon)
+                except Exception:
+                    pass
+
+        if open_with:
+            register_open_with(target_exe)
+
+        register_uninstall_entry(target_dir, target_exe)
+
+        if start_menu:
+            sm_path = get_start_menu_path()
+            sm_path.parent.mkdir(parents=True, exist_ok=True)
+            create_shortcut(target_exe, sm_path, "SizeWiz Image Resizer")
+
+        if desktop:
+            dt_path = get_desktop_shortcut_path()
+            create_shortcut(target_exe, dt_path, "SizeWiz Image Resizer")
+
+        return True, ""
+    except Exception as e:
+        return False, str(e)
+
+
 class SetupWizard(ctk.CTk):
     def __init__(self, source_dir: Path):
         super().__init__()
@@ -264,75 +340,17 @@ class SetupWizard(ctk.CTk):
         ).start()
 
     def _install_worker(self, target_dir: Path):
-        try:
-            target_dir.mkdir(parents=True, exist_ok=True)
-            target_exe = target_dir / "SizeWiz.exe"
-
-            # If re-installing, ensure any previous running SizeWiz instance is closed so files can be overwritten cleanly
-            try:
-                import subprocess
-                subprocess.run(["taskkill", "/F", "/IM", "SizeWiz.exe"], capture_output=True)
-                time.sleep(0.2)
-            except Exception:
-                pass
-
-            # Check for fast pre-extracted payload zip (zero temp decompression on subsequent runs)
-            meipass = getattr(sys, "_MEIPASS", None)
-            base_search = Path(meipass) if meipass else self.source_dir
-            payload_zip = base_search / "sizewiz_payload.zip"
-
-            if payload_zip.exists():
-                import zipfile
-                with zipfile.ZipFile(payload_zip, "r") as zf:
-                    zf.extractall(target_dir)
-            elif (base_search / "SizeWiz.exe").exists():
-                shutil.copy2(base_search / "SizeWiz.exe", target_exe)
-            else:
-                # Fallback in development environment: copy all source files
-                for item in self.source_dir.iterdir():
-                    if item.name in (".git", ".gemini", "tests", "dist", "build", "__pycache__"):
-                        continue
-                    dest = target_dir / item.name
-                    if item.is_dir():
-                        shutil.copytree(item, dest, dirs_exist_ok=True)
-                    elif item.is_file():
-                        shutil.copy2(item, dest)
-
-            # Ensure icon.ico exists in target_dir
-            target_icon = target_dir / "icon.ico"
-            if not target_icon.exists():
-                src_icon = base_search / "assets" / "icon.ico"
-                if not src_icon.exists():
-                    src_icon = base_search / "icon.ico"
-                if src_icon.exists():
-                    try:
-                        shutil.copy2(src_icon, target_icon)
-                    except Exception:
-                        pass
-
-            # Register Open With
-            if self.open_with_var.get():
-                register_open_with(target_exe)
-
-            # Register Uninstall Entry
-            register_uninstall_entry(target_dir, target_exe)
-
-            # Create Start Menu Shortcut
-            if self.start_menu_var.get():
-                sm_path = get_start_menu_path()
-                sm_path.parent.mkdir(parents=True, exist_ok=True)
-                create_shortcut(target_exe, sm_path, "SizeWiz Image Resizer")
-
-            # Create Desktop Shortcut
-            if self.desktop_var.get():
-                dt_path = get_desktop_shortcut_path()
-                create_shortcut(target_exe, dt_path, "SizeWiz Image Resizer")
-
-            time.sleep(0.4)
-            self.after(0, lambda: self._on_install_success(target_exe))
-
-        except Exception as e:
-            self.after(0, lambda: self._on_install_error(str(e)))
+        success, err = perform_install(
+            self.source_dir,
+            target_dir,
+            open_with=self.open_with_var.get(),
+            start_menu=self.start_menu_var.get(),
+            desktop=self.desktop_var.get()
+        )
+        if success:
+            self.after(0, lambda: self._on_install_success(target_dir / "SizeWiz.exe"))
+        else:
+            self.after(0, lambda: self._on_install_error(err))
 
     def _on_install_success(self, target_exe: Path):
         self.progress_bar.stop()
@@ -360,6 +378,12 @@ def run_setup(source_dir: Optional[Path] = None):
             source_dir = Path(sys.executable).parent
         else:
             source_dir = Path(__file__).resolve().parent.parent
+
+    # Headless / silent update flag: --update [optional_target_dir]
+    if len(sys.argv) > 1 and sys.argv[1] == "--update":
+        target = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else get_default_install_dir()
+        success, err = perform_install(source_dir, target)
+        sys.exit(0 if success else 1)
 
     app = SetupWizard(source_dir)
     app.mainloop()

@@ -4,8 +4,9 @@ import subprocess
 import shutil
 import zipfile
 from pathlib import Path
+from core.version import VERSION as CORE_VERSION
 
-VERSION = "v1"
+VERSION = "v" + CORE_VERSION.replace(".", "_")
 
 def run_cmd(cmd, description):
     print(f"\n==========================================")

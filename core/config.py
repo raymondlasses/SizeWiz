@@ -8,7 +8,10 @@ DEFAULT_CONFIG = {
     "downscale_max_h": "1080",
     "upscale_min_w": "800",
     "upscale_min_h": "800",
-    "bundle_in_folder": False
+    "bundle_in_folder": False,
+    "bundle_folder_name": "SizeWiz",
+    "check_for_updates": True,
+    "last_update_check": 0.0
 }
 
 def get_config_path() -> Path:
