@@ -60,6 +60,15 @@ Satisfying website upload constraints (e.g. *"Max dimensions: 1920x1080"* or *"M
   * **Vertical Mouse Scrubbing**: Click inside either dimension box and drag up or down to dynamically increment or decrement values.
   * **Acceleration Scaling**: Gentle drags provide precise 1-pixel steps, while faster drags accelerate to allow jumping between large resolutions instantly.
   * **Stylized Stepper Arrows**: Right-aligned `▲` and `▼` micro-buttons for exact adjustments, featuring hold-to-repeat for continuous incrementing/decrementing.
+* **Keyboard-First Navigation**:
+  * Navigate the entire interface using only **Arrow keys** and **Enter** (`Space` also toggles switches and checkboxes).
+  * `Left` / `Right` toggles `Downscale` ↔ `Upscale` on the mode switch, moves between `Width` and `Height`, and enters the custom bundle folder field.
+  * `Up` / `Down` moves between the mode switch, dimension fields, checkboxes, and `Resize`.
+  * `Enter` steps smoothly `Mode` → `Width` → `Height` → triggers **Resize** (or toggles a focused checkbox).
+* **Lightweight Local Upscayl AI Enhancement**:
+  * When **Upscale** mode is selected, an **"Enhance with Upscayl AI"** checkbox appears directly beneath the dimension fields.
+  * **Zero App Bloat**: Auto-detects an existing Windows Upscayl Desktop installation first; otherwise downloads the minimal `upscayl-bin.exe` + `upscayl-lite-4x` runtime (~8.7 MB) once to `%APPDATA%\SizeWiz\ai\` and runs 100% locally offline thereafter.
+  * Runs 4× AI super-resolution on your Vulkan GPU, fits cleanly to your exact `Min Width × Min Height` bounds, and falls back gracefully to Bicubic if no Vulkan GPU is available.
 * **Customizable Bundle Subfolder**: When 2 or more images are selected, ticking `"Bundle in folder"` reveals an adjacent input field to specify any custom subfolder name (default: `./SizeWiz/`).
 * **Seamless Background Auto-Updater**:
   * Automatically checks GitHub Releases for new updates without blocking or delaying application launch.
@@ -82,8 +91,8 @@ Satisfying website upload constraints (e.g. *"Max dimensions: 1920x1080"* or *"M
 ## 📥 Download & Installation
 
 ### Option 1: Installer (Recommended)
-Download the latest **`SizeWiz_v1_Setup.exe`** from [GitHub Releases](https://github.com/raymondlasses/SizeWiz/releases):
-1. Run `SizeWiz_v1_Setup.exe`.
+Download the latest **`SizeWiz_v1_2_0_Setup.exe`** from [GitHub Releases](https://github.com/raymondlasses/SizeWiz/releases):
+1. Run `SizeWiz_v1_2_0_Setup.exe`.
 2. Keep the integration options checked:
    - `[x] Register in Windows "Open with" menu`
    - `[x] Create Start Menu shortcut`
@@ -92,7 +101,7 @@ Download the latest **`SizeWiz_v1_Setup.exe`** from [GitHub Releases](https://gi
 4. That's it! It installs cleanly to `%LOCALAPPDATA%\Programs\SizeWiz` (no Administrator UAC prompt required) and is fully integrated into Windows.
 
 ### Option 2: Portable (No Installation)
-Download **`SizeWiz_v1_Portable.zip`**, extract it anywhere, and launch `SizeWiz.exe` directly.
+Download **`SizeWiz_v1_2_0_Portable.zip`**, extract it anywhere, and launch `SizeWiz.exe` directly.
 
 ---
 
@@ -144,9 +153,9 @@ python -m unittest discover tests
 python build.py
 ```
 This builds:
-* `SizeWiz_v1_Setup.exe`: Self-contained setup wizard ready for distribution.
+* `SizeWiz_v1_2_0_Setup.exe`: Self-contained setup wizard ready for distribution.
 * `SizeWiz.exe`: Standalone portable executable.
-* `SizeWiz_v1_Portable.zip`: Pre-extracted portable archive.
+* `SizeWiz_v1_2_0_Portable.zip`: Pre-extracted portable archive.
 
 ---
 

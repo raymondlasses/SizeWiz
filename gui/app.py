@@ -15,7 +15,17 @@ except ImportError:
     DND_FILES = None
 
 from core.config import load_config, save_config
-from core.resizer import process_image, SUPPORTED_EXTENSIONS
+from core.resizer import (
+    process_image,
+    SUPPORTED_EXTENSIONS,
+    AIResizerEngine,
+    LanczosResizerEngine,
+)
+from core.upscayl import (
+    detect_local_upscayl,
+    ensure_upscayl_runtime,
+    UpscaylDownloadError,
+)
 from core.version import VERSION
 from core.updater import (
     ReleaseInfo,
@@ -386,6 +396,9 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         )
         self.bundle_folder_entry.insert(0, saved_folder_name)
         self.bundle_folder_entry.bind("<KeyRelease>", lambda e: self._save_current_dimensions())
+        self.bundle_folder_entry._entry.bind(
+            "<FocusIn>", lambda e: self._on_widget_focus("bundle_folder"), add="+"
+        )
 
         if self.bundle_var.get():
             self.bundle_folder_entry.pack(side="left", padx=(8, 0))
@@ -401,8 +414,18 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         self.title_label.pack(side="top", pady=(0, 6))
 
         saved_mode = self.config.get("mode", "downscale").capitalize()
-        self.mode_switch = ctk.CTkSegmentedButton(
+        self._unfocused_mode_border = self.cget("fg_color")
+        self.mode_focus_frame = ctk.CTkFrame(
             self.container,
+            fg_color="transparent",
+            corner_radius=9,
+            border_width=2,
+            border_color=self._unfocused_mode_border
+        )
+        self.mode_focus_frame.pack(side="top", fill="x", pady=(0, 6))
+
+        self.mode_switch = ctk.CTkSegmentedButton(
+            self.mode_focus_frame,
             values=["Downscale", "Upscale"],
             command=self._on_mode_change,
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="normal"),
@@ -410,11 +433,11 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             corner_radius=8
         )
         self.mode_switch.set(saved_mode)
-        self.mode_switch.pack(side="top", fill="x", pady=(0, 8))
+        self.mode_switch.pack(fill="x", padx=2, pady=2)
 
         # Input Dimension Boxes Grid - guaranteed equal 50%/50% width
         inputs_frame = ctk.CTkFrame(self.container, fg_color="transparent")
-        inputs_frame.pack(side="top", fill="x", pady=(0, 6))
+        inputs_frame.pack(side="top", fill="x", pady=(0, 4))
         inputs_frame.grid_columnconfigure(0, weight=1, uniform="dim_col")
         inputs_frame.grid_columnconfigure(1, weight=1, uniform="dim_col")
 
@@ -434,7 +457,8 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             height=32,
             placeholder_text="Width (optional)",
             on_change=self._validate_inputs,
-            on_commit=self._save_current_dimensions
+            on_commit=self._save_current_dimensions,
+            on_focus_in=lambda: self._on_widget_focus("width")
         )
         self.width_entry.pack(fill="x")
         self.width_entry.bind("<KeyRelease>", lambda e: self._validate_inputs())
@@ -455,13 +479,39 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             height=32,
             placeholder_text="Height (optional)",
             on_change=self._validate_inputs,
-            on_commit=self._save_current_dimensions
+            on_commit=self._save_current_dimensions,
+            on_focus_in=lambda: self._on_widget_focus("height")
         )
         self.height_entry.pack(fill="x")
         self.height_entry.bind("<KeyRelease>", lambda e: self._validate_inputs())
 
+        # Upscayl AI Enhancement Row (visible only in Upscale mode)
+        self.upscayl_frame = ctk.CTkFrame(self.container, fg_color="transparent", height=28)
+        self.upscayl_frame.pack_propagate(False)
+
+        self.upscayl_var = ctk.BooleanVar(value=self.config.get("use_upscayl", False))
+        self.upscayl_checkbox = ctk.CTkCheckBox(
+            self.upscayl_frame,
+            text="Enhance with Upscayl AI",
+            variable=self.upscayl_var,
+            command=self._on_upscayl_toggle,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            checkbox_width=18,
+            checkbox_height=18,
+            corner_radius=5
+        )
+        self.upscayl_checkbox.pack(side="left")
+
+        self._focused_control = "mode"
+        self._last_dim_col = "width"
+        self._is_processing = False
+        self._keyboard_bound = False
+
         self._apply_mode(self.config.get("mode", "downscale"))
         self._validate_inputs()
+        self._bind_keyboard_navigation()
+        self._focus_control("mode")
+        self.after(30, lambda: self._focus_control("mode") if getattr(self, "_focused_control", None) == "mode" else None)
 
     def _get_button_text(self) -> str:
         count = len(self.files)
@@ -472,17 +522,38 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         else:
             return f"Resize ({count} images)"
 
+    def _on_upscayl_toggle(self):
+        self._focused_control = "upscayl"
+        self._refresh_focus_visuals()
+        self._save_current_dimensions()
+
+    def _update_upscayl_visibility(self, mode: str):
+        if not hasattr(self, "upscayl_frame"):
+            return
+        if mode == "upscale":
+            if not self.upscayl_frame.winfo_manager():
+                self.upscayl_frame.pack(side="top", fill="x", pady=(2, 2))
+        else:
+            if self.upscayl_frame.winfo_manager():
+                self.upscayl_frame.pack_forget()
+            if getattr(self, "_focused_control", None) == "upscayl":
+                self._focus_control(getattr(self, "_last_dim_col", "width"))
+
     def _on_bundle_toggle(self):
         if self.bundle_var.get():
             self.bundle_folder_entry.pack(side="left", padx=(8, 0))
         else:
             self.bundle_folder_entry.pack_forget()
+            if getattr(self, "_focused_control", None) == "bundle_folder":
+                self._focused_control = "bundle"
+        self._focused_control = "bundle"
+        self._refresh_focus_visuals()
         self._save_current_dimensions()
 
     def _update_bundle_visibility(self):
         if len(self.files) >= 2:
             if not self.bundle_frame.winfo_manager():
-                self.bundle_frame.pack(side="bottom", anchor="w", pady=(4, 4))
+                self.bundle_frame.pack(side="bottom", anchor="w", pady=(2, 2))
         else:
             if self.bundle_frame.winfo_manager():
                 self.bundle_frame.pack_forget()
@@ -497,6 +568,9 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         self._save_current_dimensions()
         self._apply_mode(mode)
         self._validate_inputs()
+        if hasattr(self, "_focused_control"):
+            self._focused_control = "mode"
+            self._refresh_focus_visuals()
 
     def _apply_mode(self, mode: str):
         self.config["mode"] = mode
@@ -510,6 +584,7 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             self.height_label.configure(text="Min Height (px)")
             self._set_entry(self.width_entry, self.config.get("upscale_min_w", "800"))
             self._set_entry(self.height_entry, self.config.get("upscale_min_h", "800"))
+        self._update_upscayl_visibility(mode)
 
     def _set_entry(self, entry, value: str):
         entry.set_value(str(value) if value else "")
@@ -551,10 +626,288 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             self.config["upscale_min_w"] = w_text
             self.config["upscale_min_h"] = h_text
 
+        if hasattr(self, "upscayl_var"):
+            self.config["use_upscayl"] = bool(self.upscayl_var.get())
         self.config["bundle_in_folder"] = self.bundle_var.get()
         if hasattr(self, "bundle_folder_entry"):
             self.config["bundle_folder_name"] = self.bundle_folder_entry.get().strip() or "SizeWiz"
         save_config(self.config)
+
+    # --- Keyboard Navigation ---
+    def _get_visible_rows(self) -> List[List[str]]:
+        rows: List[List[str]] = [["mode"], ["width", "height"]]
+        if hasattr(self, "mode_switch") and self.mode_switch.get().lower() == "upscale":
+            if hasattr(self, "upscayl_frame") and self.upscayl_frame.winfo_manager():
+                rows.append(["upscayl"])
+        if len(self.files) >= 2 and hasattr(self, "bundle_frame") and self.bundle_frame.winfo_manager():
+            if self.bundle_var.get() and self.bundle_folder_entry.winfo_manager():
+                rows.append(["bundle", "bundle_folder"])
+            else:
+                rows.append(["bundle"])
+        rows.append(["resize"])
+        return rows
+
+    def _on_widget_focus(self, control: str):
+        if not hasattr(self, "mode_switch"):
+            return
+        self._focused_control = control
+        if control in ("width", "height"):
+            self._last_dim_col = control
+        self._refresh_focus_visuals()
+
+    def _refresh_focus_visuals(self):
+        if not hasattr(self, "mode_focus_frame") or not self.mode_focus_frame.winfo_exists():
+            return
+        c = getattr(self, "_focused_control", "mode")
+        self.mode_focus_frame.configure(
+            border_color=("#3b8ed0", "#1f6aa5") if c == "mode" else self._unfocused_mode_border
+        )
+        self.width_entry.set_focus_highlight(c == "width")
+        self.height_entry.set_focus_highlight(c == "height")
+        self.upscayl_checkbox.configure(
+            border_color=("#3b8ed0", "#1f6aa5") if c == "upscayl" else ("#979da2", "#949a9f")
+        )
+        self.bundle_checkbox.configure(
+            border_color=("#3b8ed0", "#1f6aa5") if c == "bundle" else ("#979da2", "#949a9f")
+        )
+        self.bundle_folder_entry.configure(
+            border_color=("#3b8ed0", "#1f6aa5") if c == "bundle_folder" else ("#979da2", "#565b5e")
+        )
+        if c == "resize":
+            self.resize_button.configure(border_width=2, border_color=("#1f538d", "#6cb4ee"))
+        else:
+            self.resize_button.configure(border_width=0)
+
+    def _focus_control(self, control: str, select_all: bool = True):
+        if not hasattr(self, "mode_switch"):
+            return
+        rows = self._get_visible_rows()
+        visible = {item for row in rows for item in row}
+        if control not in visible:
+            control = "mode"
+
+        self._focused_control = control
+        if control in ("width", "height"):
+            self._last_dim_col = control
+
+        self._refresh_focus_visuals()
+
+        try:
+            if control == "width":
+                if select_all:
+                    self.width_entry.focus_and_select_all()
+                else:
+                    self.width_entry.entry._entry.focus_set()
+            elif control == "height":
+                if select_all:
+                    self.height_entry.focus_and_select_all()
+                else:
+                    self.height_entry.entry._entry.focus_set()
+            elif control == "bundle_folder":
+                tk_entry = self.bundle_folder_entry._entry
+                tk_entry.focus_set()
+                if select_all and self.bundle_folder_entry.get():
+                    tk_entry.select_range(0, "end")
+                    tk_entry.icursor("end")
+            else:
+                self.focus_set()
+        except Exception:
+            pass
+
+    def _bind_keyboard_navigation(self):
+        if self._keyboard_bound:
+            return
+        self._keyboard_bound = True
+
+        targets = [
+            self,
+            self.width_entry.entry._entry,
+            self.height_entry.entry._entry,
+            self.bundle_folder_entry._entry,
+        ]
+        for target in targets:
+            target.bind("<Left>", self._on_key_left)
+            target.bind("<Right>", self._on_key_right)
+            target.bind("<Up>", self._on_key_up)
+            target.bind("<Down>", self._on_key_down)
+            target.bind("<Return>", self._on_key_enter)
+            target.bind("<KP_Enter>", self._on_key_enter)
+            target.bind("<space>", self._on_key_space)
+            target.bind("<Tab>", lambda e: self._on_key_tab(e, reverse=False))
+            target.bind("<Shift-Tab>", lambda e: self._on_key_tab(e, reverse=True))
+
+    def _is_main_ui_interactive(self) -> bool:
+        return (
+            hasattr(self, "mode_switch")
+            and self.mode_switch.winfo_exists()
+            and not getattr(self, "_is_processing", False)
+        )
+
+    def _bundle_folder_can_exit_left(self) -> bool:
+        txt = self.bundle_folder_entry.get()
+        if not txt:
+            return True
+        tk_entry = self.bundle_folder_entry._entry
+        try:
+            if tk_entry.select_present():
+                return (
+                    tk_entry.index("sel.first") == 0
+                    and tk_entry.index("sel.last") == len(txt)
+                )
+            return tk_entry.index("insert") == 0
+        except Exception:
+            return True
+
+    def _on_key_left(self, event=None):
+        if not self._is_main_ui_interactive():
+            return None
+        c = self._focused_control
+        if c == "mode":
+            if self.mode_switch.get().lower() != "downscale":
+                self.mode_switch.set("Downscale")
+                self._on_mode_change("Downscale")
+            return "break"
+        if c == "height":
+            if (
+                self.height_entry.get() == ""
+                or self.height_entry.is_all_selected()
+                or self.height_entry.is_cursor_at_start()
+            ):
+                self._focus_control("width")
+                return "break"
+            return None
+        if c == "bundle_folder":
+            if self._bundle_folder_can_exit_left():
+                self._focus_control("bundle")
+                return "break"
+            return None
+        return None if c == "width" else "break"
+
+    def _on_key_right(self, event=None):
+        if not self._is_main_ui_interactive():
+            return None
+        c = self._focused_control
+        if c == "mode":
+            if self.mode_switch.get().lower() != "upscale":
+                self.mode_switch.set("Upscale")
+                self._on_mode_change("Upscale")
+            return "break"
+        if c == "width":
+            if (
+                self.width_entry.get() == ""
+                or self.width_entry.is_all_selected()
+                or self.width_entry.is_cursor_at_end()
+            ):
+                self._focus_control("height")
+                return "break"
+            return None
+        if c == "bundle":
+            if self.bundle_var.get() and self.bundle_folder_entry.winfo_manager():
+                self._focus_control("bundle_folder")
+                return "break"
+            return "break"
+        return None if c in ("height", "bundle_folder") else "break"
+
+    def _move_vertical(self, delta: int):
+        rows = self._get_visible_rows()
+        c = self._focused_control
+        row_idx = 0
+        for i, row in enumerate(rows):
+            if c in row:
+                row_idx = i
+                break
+        new_idx = max(0, min(len(rows) - 1, row_idx + delta))
+        target_row = rows[new_idx]
+        if target_row == ["width", "height"]:
+            target = self._last_dim_col if self._last_dim_col in target_row else "width"
+        else:
+            target = target_row[0]
+        self._focus_control(target)
+
+    def _on_key_up(self, event=None):
+        if not self._is_main_ui_interactive():
+            return None
+        self._move_vertical(-1)
+        return "break"
+
+    def _on_key_down(self, event=None):
+        if not self._is_main_ui_interactive():
+            return None
+        self._move_vertical(1)
+        return "break"
+
+    def _trigger_resize_if_ready(self):
+        self._validate_inputs()
+        if self.resize_button.cget("state") == "normal":
+            self._on_resize_click()
+
+    def _on_key_enter(self, event=None):
+        if not self._is_main_ui_interactive():
+            return None
+        c = self._focused_control
+        if c == "mode":
+            self._focus_control("width")
+        elif c == "width":
+            self._save_current_dimensions()
+            self._focus_control("height")
+        elif c == "height":
+            self._save_current_dimensions()
+            self._trigger_resize_if_ready()
+        elif c == "upscayl":
+            self.upscayl_var.set(not self.upscayl_var.get())
+            self._on_upscayl_toggle()
+        elif c == "bundle":
+            self.bundle_var.set(not self.bundle_var.get())
+            self._on_bundle_toggle()
+        elif c == "bundle_folder":
+            self._save_current_dimensions()
+            self._trigger_resize_if_ready()
+        elif c == "resize":
+            self._trigger_resize_if_ready()
+        return "break"
+
+    def _on_key_space(self, event=None):
+        if not self._is_main_ui_interactive():
+            return None
+        c = self._focused_control
+        if c in ("width", "height", "bundle_folder"):
+            return None
+        if c == "mode":
+            next_mode = "Upscale" if self.mode_switch.get().lower() == "downscale" else "Downscale"
+            self.mode_switch.set(next_mode)
+            self._on_mode_change(next_mode)
+        elif c == "upscayl":
+            self.upscayl_var.set(not self.upscayl_var.get())
+            self._on_upscayl_toggle()
+        elif c == "bundle":
+            self.bundle_var.set(not self.bundle_var.get())
+            self._on_bundle_toggle()
+        elif c == "resize":
+            self._trigger_resize_if_ready()
+        return "break"
+
+    def _on_key_tab(self, event=None, reverse: bool = False):
+        if not self._is_main_ui_interactive():
+            return None
+        order = [item for row in self._get_visible_rows() for item in row]
+        if not order:
+            return "break"
+        c = self._focused_control
+        idx = order.index(c) if c in order else 0
+        next_idx = (idx - 1 if reverse else idx + 1) % len(order)
+        self._focus_control(order[next_idx])
+        return "break"
+
+    def _set_status(self, text: str, color: str = "gray"):
+        if hasattr(self, "status_label") and self.status_label.winfo_exists():
+            self.status_label.configure(text=text, text_color=color)
+
+    def _set_controls_enabled(self, enabled: bool):
+        state = "normal" if enabled else "disabled"
+        for widget_name in ("mode_switch", "upscayl_checkbox", "bundle_checkbox"):
+            w = getattr(self, widget_name, None)
+            if w is not None and w.winfo_exists():
+                w.configure(state=state)
 
     def _on_resize_click(self):
         if not self.files:
@@ -573,13 +926,19 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
 
         bundle = self.bundle_var.get() if len(self.files) >= 2 else False
         folder_name = self.bundle_folder_entry.get().strip() or "SizeWiz" if hasattr(self, "bundle_folder_entry") else "SizeWiz"
+        use_upscayl = (mode == "upscale") and bool(self.upscayl_var.get())
 
+        self._is_processing = True
+        self._set_controls_enabled(False)
         self.resize_button.configure(state="disabled", text="Resizing...")
-        self.status_label.configure(text="Processing images...", text_color="gray")
+        self._set_status(
+            "Preparing Upscayl AI..." if use_upscayl else "Processing images...",
+            "gray",
+        )
 
         thread = threading.Thread(
             target=self._process_batch_thread,
-            args=(self.files, mode, w_val, h_val, bundle, folder_name),
+            args=(self.files, mode, w_val, h_val, bundle, folder_name, use_upscayl),
             daemon=True
         )
         thread.start()
@@ -591,12 +950,74 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         w: Optional[int],
         h: Optional[int],
         bundle: bool,
-        folder_name: str
+        folder_name: str,
+        use_upscayl: bool = False,
     ):
         from concurrent.futures import ThreadPoolExecutor
 
         resized_count = 0
         skipped_count = 0
+        ai_fallback = False
+
+        if use_upscayl:
+            runtime = detect_local_upscayl()
+            if runtime is None:
+                def _dl_progress(pct: float, msg: str):
+                    self.after(0, lambda m=msg: self._set_status(m, "#3b8ed0"))
+
+                try:
+                    runtime = ensure_upscayl_runtime(progress_callback=_dl_progress)
+                except UpscaylDownloadError as exc:
+                    self.after(0, lambda err=str(exc): self._on_ai_setup_error(err))
+                    return
+
+            ai_engine = AIResizerEngine(runtime=runtime)
+            fallback_engine = LanczosResizerEngine()
+            total = len(files)
+
+            for idx, f in enumerate(files, start=1):
+                status_msg = (
+                    f"AI upscaling ({idx}/{total})..."
+                    if total > 1
+                    else "AI upscaling..."
+                )
+                self.after(0, lambda m=status_msg: self._set_status(m, "#3b8ed0"))
+                res = process_image(
+                    f,
+                    mode,
+                    w,
+                    h,
+                    bundle_in_folder=bundle,
+                    bundle_folder_name=folder_name,
+                    engine=ai_engine,
+                )
+                if res.status == "error":
+                    fb_res = process_image(
+                        f,
+                        mode,
+                        w,
+                        h,
+                        bundle_in_folder=bundle,
+                        bundle_folder_name=folder_name,
+                        engine=fallback_engine,
+                    )
+                    if fb_res.status == "resized":
+                        resized_count += 1
+                        ai_fallback = True
+                    elif fb_res.status == "skipped":
+                        skipped_count += 1
+                elif res.status == "resized":
+                    resized_count += 1
+                elif res.status == "skipped":
+                    skipped_count += 1
+
+            self.after(
+                0,
+                lambda: self._on_batch_complete(
+                    resized_count, skipped_count, len(files), ai_fallback=ai_fallback
+                ),
+            )
+            return
 
         if len(files) == 1:
             res = process_image(
@@ -633,7 +1054,20 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
 
         self.after(0, lambda: self._on_batch_complete(resized_count, skipped_count, len(files)))
 
-    def _on_batch_complete(self, resized: int, skipped: int, total: int):
+    def _on_ai_setup_error(self, err: str):
+        self._is_processing = False
+        self._set_controls_enabled(True)
+        self.resize_button.configure(text=self._get_button_text())
+        self._validate_inputs()
+        self._set_status("AI download failed — check internet", "#e74c3c")
+
+    def _on_batch_complete(
+        self,
+        resized: int,
+        skipped: int,
+        total: int,
+        ai_fallback: bool = False,
+    ):
         # Post-resize auto-update handoff
         if self.update_info and self.update_var.get():
             self.status_label.configure(
@@ -642,6 +1076,15 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             )
             self.resize_button.configure(text="Updating SizeWiz...", state="disabled")
             self._start_update_download()
+            return
+
+        if ai_fallback:
+            self.status_label.configure(
+                text="Done! (GPU AI unavailable, used standard)",
+                text_color="#f39c12"
+            )
+            self.resize_button.configure(text="Complete!")
+            self.after(2000, self.destroy)
             return
 
         self.status_label.configure(

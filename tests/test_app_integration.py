@@ -2,9 +2,10 @@ import unittest
 import tempfile
 import shutil
 from pathlib import Path
+from unittest.mock import patch
 from PIL import Image
 
-from gui.app import SizeWizApp
+from gui.app import SizeWizApp, WINDOW_HEIGHT
 from core.version import VERSION
 from core.updater import ReleaseInfo
 
@@ -89,6 +90,121 @@ class TestAppIntegration(unittest.TestCase):
         self.assertEqual(app.version_label.winfo_manager(), "")
         self.assertEqual(app.update_checkbox.winfo_manager(), "pack")
         self.assertIn("v1.1.0", app.update_checkbox.cget("text"))
+
+        app.destroy()
+
+    def test_upscayl_checkbox_visibility_and_layout_fit(self):
+        app = SizeWizApp(initial_files=[str(self.f1), str(self.f2)])
+        app.update()
+
+        # Hidden in downscale mode
+        app._apply_mode("downscale")
+        app.update_idletasks()
+        self.assertEqual(app.upscayl_frame.winfo_manager(), "")
+
+        # Visible in upscale mode alongside bundle row + custom folder entry
+        app._apply_mode("upscale")
+        app.bundle_var.set(True)
+        app._on_bundle_toggle()
+        app.update()
+
+        self.assertEqual(app.upscayl_frame.winfo_manager(), "pack")
+        self.assertEqual(app.bundle_frame.winfo_manager(), "pack")
+        self.assertLessEqual(
+            app.footer_frame.winfo_y() + app.footer_frame.winfo_height(),
+            WINDOW_HEIGHT,
+            "All widgets must fit inside fixed 340x320 window",
+        )
+        self.assertLessEqual(
+            app.upscayl_frame.winfo_y() + app.upscayl_frame.winfo_height(),
+            app.bundle_frame.winfo_y(),
+            "Upscayl row must not overlap bundle row",
+        )
+
+        app.destroy()
+
+    def test_keyboard_navigation_arrows_and_enter(self):
+        app = SizeWizApp(initial_files=[str(self.f1), str(self.f2)])
+        app._apply_mode("downscale")
+        app.bundle_var.set(False)
+        app._on_bundle_toggle()
+        app._focus_control("mode")
+        app.update()
+
+        # 1. Mode switch with Left / Right arrows
+        self.assertEqual(app._focused_control, "mode")
+        self.assertEqual(app.mode_switch.get(), "Downscale")
+        app._on_key_right()
+        self.assertEqual(app.mode_switch.get(), "Upscale")
+        self.assertEqual(app.upscayl_frame.winfo_manager(), "pack")
+
+        app._on_key_left()
+        self.assertEqual(app.mode_switch.get(), "Downscale")
+        self.assertEqual(app.upscayl_frame.winfo_manager(), "")
+
+        # Switch back to Upscale for full row traversal
+        app._on_key_right()
+        self.assertEqual(app.mode_switch.get(), "Upscale")
+
+        # 2. Enter steps: mode -> width -> height -> Resize
+        app._on_key_enter()
+        self.assertEqual(app._focused_control, "width")
+        self.assertTrue(app.width_entry.is_all_selected())
+
+        # Right / Left arrows between width and height when all-selected
+        app._on_key_right()
+        self.assertEqual(app._focused_control, "height")
+        app._on_key_left()
+        self.assertEqual(app._focused_control, "width")
+
+        # Enter from width -> height, then Enter from height -> resize
+        app._on_key_enter()
+        self.assertEqual(app._focused_control, "height")
+        with patch.object(app, "_on_resize_click") as mock_resize:
+            app._on_key_enter()
+            mock_resize.assert_called_once()
+
+        # 3. Vertical Down / Up traversal across upscayl, bundle, resize
+        app._focus_control("width")
+        app._on_key_down()
+        self.assertEqual(app._focused_control, "upscayl")
+        initial_upscayl = app.upscayl_var.get()
+        app._on_key_enter()
+        self.assertEqual(app.upscayl_var.get(), not initial_upscayl)
+
+        app._on_key_down()
+        self.assertEqual(app._focused_control, "bundle")
+        app._on_key_space()
+        self.assertTrue(app.bundle_var.get())
+        self.assertEqual(app.bundle_folder_entry.winfo_manager(), "pack")
+
+        # Right into bundle folder entry, Left back to bundle
+        app._on_key_right()
+        self.assertEqual(app._focused_control, "bundle_folder")
+        app._on_key_left()
+        self.assertEqual(app._focused_control, "bundle")
+
+        app._on_key_down()
+        self.assertEqual(app._focused_control, "resize")
+        with patch.object(app, "_on_resize_click") as mock_resize:
+            app._on_key_enter()
+            mock_resize.assert_called_once()
+
+        # Up back through bundle -> upscayl -> width
+        app._on_key_up()
+        self.assertEqual(app._focused_control, "bundle")
+        app._on_key_up()
+        self.assertEqual(app._focused_control, "upscayl")
+        app._on_key_up()
+        self.assertEqual(app._focused_control, "width")
+
+        # Switching to Downscale skips upscayl row cleanly
+        app._on_key_up()
+        self.assertEqual(app._focused_control, "mode")
+        app._on_key_left()
+        app._on_key_down()  # width
+        app._on_key_down()  # bundle (upscayl skipped)
+        self.assertEqual(app._focused_control, "bundle")
 
         app.destroy()
 

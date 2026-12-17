@@ -19,6 +19,7 @@ class ScrubbableNumberEntry(ctk.CTkFrame):
         default_val: str = "",
         on_change: Optional[Callable[[], None]] = None,
         on_commit: Optional[Callable[[], None]] = None,
+        on_focus_in: Optional[Callable[[], None]] = None,
         height: int = 32,
         **kwargs
     ):
@@ -35,6 +36,7 @@ class ScrubbableNumberEntry(ctk.CTkFrame):
 
         self.on_change = on_change
         self.on_commit = on_commit
+        self.on_focus_in = on_focus_in
 
         # Right-aligned arrow micro-buttons frame (packed FIRST so it is never squeezed out)
         self.arrow_frame = ctk.CTkFrame(self, fg_color="transparent", width=22)
@@ -114,11 +116,53 @@ class ScrubbableNumberEntry(ctk.CTkFrame):
 
     def _on_focus_in(self, event=None):
         self.configure(border_color=("#3b8ed0", "#1f6aa5"))
+        if self.on_focus_in:
+            self.on_focus_in()
 
     def _on_focus_out(self, event=None):
         self.configure(border_color=("gray70", "#3a3a3a"))
         if self.on_commit:
             self.on_commit()
+
+    def set_focus_highlight(self, active: bool):
+        self.configure(
+            border_color=("#3b8ed0", "#1f6aa5") if active else ("gray70", "#3a3a3a")
+        )
+
+    def focus_and_select_all(self):
+        tk_entry = self.entry._entry
+        tk_entry.focus_set()
+        if self.get():
+            tk_entry.select_range(0, "end")
+            tk_entry.icursor("end")
+        self.configure(border_color=("#3b8ed0", "#1f6aa5"))
+
+    def is_all_selected(self) -> bool:
+        text = self.get()
+        if not text:
+            return False
+        tk_entry = self.entry._entry
+        try:
+            if not tk_entry.select_present():
+                return False
+            return (
+                tk_entry.index("sel.first") == 0
+                and tk_entry.index("sel.last") == len(text)
+            )
+        except Exception:
+            return False
+
+    def is_cursor_at_start(self) -> bool:
+        try:
+            return self.entry._entry.index("insert") == 0
+        except Exception:
+            return True
+
+    def is_cursor_at_end(self) -> bool:
+        try:
+            return self.entry._entry.index("insert") >= len(self.get())
+        except Exception:
+            return True
 
     def get(self) -> str:
         return self.entry.get()

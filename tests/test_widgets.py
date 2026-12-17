@@ -89,5 +89,31 @@ class TestWidgets(unittest.TestCase):
         w._on_mouse_up(MockEvent(102, 80))
         self.assertEqual(w._gesture_state, "pending")
 
+    def test_keyboard_focus_and_selection_helpers(self):
+        triggered = []
+        w = ScrubbableNumberEntry(
+            self.app,
+            default_val="1920",
+            on_focus_in=lambda: triggered.append(True),
+        )
+        w.pack()
+        self.app.update()
+
+        w.focus_and_select_all()
+        self.app.update()
+        self.assertTrue(triggered)
+        self.assertTrue(w.is_all_selected())
+        self.assertTrue(w.is_cursor_at_end())
+        self.assertFalse(w.is_cursor_at_start())
+
+        w.entry._entry.select_clear()
+        w.entry._entry.icursor(0)
+        self.assertFalse(w.is_all_selected())
+        self.assertTrue(w.is_cursor_at_start())
+        self.assertFalse(w.is_cursor_at_end())
+
+        w.set_focus_highlight(True)
+        w.set_focus_highlight(False)
+
 if __name__ == "__main__":
     unittest.main()

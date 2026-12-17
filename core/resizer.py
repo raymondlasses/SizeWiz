@@ -1,8 +1,13 @@
 import os
 import re
+import subprocess
+import sys
+import tempfile
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Optional, Tuple, NamedTuple, Any
+
+from core.upscayl import UpscaylRuntime, UpscaylError, detect_local_upscayl
 
 SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".avif"}
 
@@ -35,14 +40,103 @@ class LanczosResizerEngine(BaseResizerEngine):
 
 
 class AIResizerEngine(BaseResizerEngine):
-    """Placeholder slot for future ONNX/Real-ESRGAN super-resolution upscaler."""
-    def __init__(self, model_path: Optional[str] = None):
+    """Local Upscayl NCNN super-resolution upscaler with exact target-dimension fit."""
+
+    def __init__(
+        self,
+        runtime: Optional[UpscaylRuntime] = None,
+        model_path: Optional[str] = None,
+        tile_size: int = 0,
+        timeout: int = 180,
+    ):
+        self.runtime = runtime
         self.model_path = model_path
+        self.tile_size = tile_size
+        self.timeout = timeout
 
     def resize(self, image: Any, target_size: Tuple[int, int], mode: str = "downscale") -> Any:
+        if mode != "upscale":
+            return LanczosResizerEngine().resize(image, target_size, mode=mode)
+
         from PIL import Image
-        filter_type = Image.Resampling.BICUBIC if mode == "upscale" else Image.Resampling.LANCZOS
-        return image.resize(target_size, filter_type)
+
+        rt = self.runtime or detect_local_upscayl()
+        if rt is None:
+            raise UpscaylError("Upscayl AI runtime is not installed.")
+
+        if "models" not in str(rt.models_dir):
+            raise UpscaylError(
+                f"Upscayl models directory must contain 'models': {rt.models_dir}"
+            )
+
+        with tempfile.TemporaryDirectory(prefix="sizewiz_ai_") as tmpdir:
+            tmp_path = Path(tmpdir)
+            in_path = tmp_path / "input.png"
+            out_path = tmp_path / "output.png"
+
+            prep_img = image
+            if prep_img.mode not in ("RGB", "RGBA"):
+                has_alpha = ("A" in prep_img.getbands()) or (
+                    prep_img.mode == "P" and "transparency" in prep_img.info
+                )
+                prep_img = prep_img.convert("RGBA" if has_alpha else "RGB")
+            prep_img.save(in_path, format="PNG", compress_level=1)
+
+            cmd = [
+                str(rt.binary_path),
+                "-i",
+                str(in_path),
+                "-o",
+                str(out_path),
+                "-s",
+                "4",
+                "-m",
+                str(rt.models_dir),
+                "-n",
+                rt.model_name,
+                "-f",
+                "png",
+                "-t",
+                str(self.tile_size),
+            ]
+            creationflags = (
+                getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                if sys.platform == "win32"
+                else 0
+            )
+
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    cwd=str(rt.binary_path.parent),
+                    capture_output=True,
+                    text=True,
+                    timeout=self.timeout,
+                    creationflags=creationflags,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise UpscaylError(f"Upscayl AI timed out after {self.timeout}s") from exc
+            except OSError as exc:
+                raise UpscaylError(f"Failed to launch Upscayl AI: {exc}") from exc
+
+            if proc.returncode != 0 or not out_path.is_file():
+                detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+                snippet = detail[-1] if detail else f"exit code {proc.returncode}"
+                raise UpscaylError(f"Upscayl AI failed: {snippet}")
+
+            with Image.open(out_path) as upscaled:
+                upscaled.load()
+                result = upscaled.copy()
+
+        if result.size != target_size:
+            resample = (
+                Image.Resampling.LANCZOS
+                if result.size[0] >= target_size[0] and result.size[1] >= target_size[1]
+                else Image.Resampling.BICUBIC
+            )
+            result = result.resize(target_size, resample)
+
+        return result
 
 
 def calculate_target_dimensions(
