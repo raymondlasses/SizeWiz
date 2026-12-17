@@ -4,9 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from PIL import Image
+from PIL import Image, ImageDraw
 
-from core.resizer import AIResizerEngine, process_image
+from core.resizer import AIResizerEngine, _apply_tone_preserving_blend, process_image
 from core.upscayl import (
     DEFAULT_MODEL_NAME,
     UPSCAYL_ASSET_URLS,
@@ -67,6 +67,12 @@ class TestUpscayl(unittest.TestCase):
 
         # Missing vcomp140.dll invalidates cache runtime
         (cache_dir / "bin" / "vcomp140.dll").unlink()
+        self.assertIsNone(detect_local_upscayl(cache_dir=cache_dir, system_candidates=[]))
+
+    def test_detect_local_upscayl_requires_default_model_in_cache(self):
+        self.assertEqual(DEFAULT_MODEL_NAME, "4xLSDIRCompactC3")
+        cache_dir = self.temp_dir / "old_cache"
+        self._populate_cache(cache_dir, model="upscayl-lite-4x")
         self.assertIsNone(detect_local_upscayl(cache_dir=cache_dir, system_candidates=[]))
 
     def test_detect_local_upscayl_finds_system_with_fallback_model(self):
@@ -232,6 +238,29 @@ class TestUpscayl(unittest.TestCase):
             self.assertTrue(res.output_path.exists())
             with Image.open(res.output_path) as out_img:
                 self.assertEqual(out_img.size, (300, 300))
+
+    def test_tone_preserving_blend_prevents_contrast_shift_and_keeps_alpha(self):
+        # Original mid-gray image
+        orig = Image.new("RGBA", (64, 64), color=(128, 128, 128, 200))
+        # Simulate an over-contrasty/shifted AI output (+50 brightness shift) with a sharp 2px detail line
+        ai_img = Image.new("RGBA", (256, 256), color=(178, 178, 178, 200))
+        draw = ImageDraw.Draw(ai_img)
+        draw.rectangle((127, 120, 128, 136), fill=(138, 138, 138, 200))
+
+        blended = _apply_tone_preserving_blend(ai_img, orig, (256, 256), ai_strength=0.80)
+        self.assertEqual(blended.size, (256, 256))
+        self.assertEqual(blended.mode, "RGBA")
+
+        # Background brightness should stay close to original 128 rather than shifted 178
+        bg_r, bg_g, bg_b, bg_a = blended.getpixel((10, 10))
+        self.assertAlmostEqual(bg_r, 128, delta=4)
+        self.assertAlmostEqual(bg_g, 128, delta=4)
+        self.assertAlmostEqual(bg_b, 128, delta=4)
+        self.assertEqual(bg_a, 200)
+
+        # High-frequency 2px detail line must remain significantly darker than background
+        inner_r, _, _, _ = blended.getpixel((127, 128))
+        self.assertLess(inner_r, bg_r - 15)
 
 
 if __name__ == "__main__":

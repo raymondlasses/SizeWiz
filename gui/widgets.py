@@ -20,6 +20,7 @@ class ScrubbableNumberEntry(ctk.CTkFrame):
         on_change: Optional[Callable[[], None]] = None,
         on_commit: Optional[Callable[[], None]] = None,
         on_focus_in: Optional[Callable[[], None]] = None,
+        highlight_on_focus: bool = True,
         height: int = 32,
         **kwargs
     ):
@@ -37,6 +38,7 @@ class ScrubbableNumberEntry(ctk.CTkFrame):
         self.on_change = on_change
         self.on_commit = on_commit
         self.on_focus_in = on_focus_in
+        self.highlight_on_focus = highlight_on_focus
 
         # Right-aligned arrow micro-buttons frame (packed FIRST so it is never squeezed out)
         self.arrow_frame = ctk.CTkFrame(self, fg_color="transparent", width=22)
@@ -115,7 +117,8 @@ class ScrubbableNumberEntry(ctk.CTkFrame):
         self.btn_down.bind("<ButtonRelease-1>", lambda e: self._stop_repeat(), add="+")
 
     def _on_focus_in(self, event=None):
-        self.configure(border_color=("#3b8ed0", "#1f6aa5"))
+        if self.highlight_on_focus:
+            self.configure(border_color=("#3b8ed0", "#1f6aa5"))
         if self.on_focus_in:
             self.on_focus_in()
 
@@ -129,13 +132,13 @@ class ScrubbableNumberEntry(ctk.CTkFrame):
             border_color=("#3b8ed0", "#1f6aa5") if active else ("gray70", "#3a3a3a")
         )
 
-    def focus_and_select_all(self):
+    def focus_and_select_all(self, highlight: bool = True):
         tk_entry = self.entry._entry
         tk_entry.focus_set()
         if self.get():
             tk_entry.select_range(0, "end")
             tk_entry.icursor("end")
-        self.configure(border_color=("#3b8ed0", "#1f6aa5"))
+        self.set_focus_highlight(highlight)
 
     def is_all_selected(self) -> bool:
         text = self.get()

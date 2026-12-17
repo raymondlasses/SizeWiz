@@ -458,7 +458,8 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             placeholder_text="Width (optional)",
             on_change=self._validate_inputs,
             on_commit=self._save_current_dimensions,
-            on_focus_in=lambda: self._on_widget_focus("width")
+            on_focus_in=lambda: self._on_widget_focus("width"),
+            highlight_on_focus=False
         )
         self.width_entry.pack(fill="x")
         self.width_entry.bind("<KeyRelease>", lambda e: self._validate_inputs())
@@ -480,7 +481,8 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             placeholder_text="Height (optional)",
             on_change=self._validate_inputs,
             on_commit=self._save_current_dimensions,
-            on_focus_in=lambda: self._on_widget_focus("height")
+            on_focus_in=lambda: self._on_widget_focus("height"),
+            highlight_on_focus=False
         )
         self.height_entry.pack(fill="x")
         self.height_entry.bind("<KeyRelease>", lambda e: self._validate_inputs())
@@ -504,14 +506,20 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
 
         self._focused_control = "mode"
         self._last_dim_col = "width"
+        self._keyboard_nav_active = False
         self._is_processing = False
         self._keyboard_bound = False
 
         self._apply_mode(self.config.get("mode", "downscale"))
         self._validate_inputs()
         self._bind_keyboard_navigation()
-        self._focus_control("mode")
-        self.after(30, lambda: self._focus_control("mode") if getattr(self, "_focused_control", None) == "mode" else None)
+        self._focus_control("mode", from_keyboard=False)
+        self.after(
+            30,
+            lambda: self._focus_control("mode", from_keyboard=self._keyboard_nav_active)
+            if getattr(self, "_focused_control", None) == "mode"
+            else None,
+        )
 
     def _get_button_text(self) -> str:
         count = len(self.files)
@@ -522,7 +530,8 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         else:
             return f"Resize ({count} images)"
 
-    def _on_upscayl_toggle(self):
+    def _on_upscayl_toggle(self, from_keyboard: bool = False):
+        self._keyboard_nav_active = bool(from_keyboard)
         self._focused_control = "upscayl"
         self._refresh_focus_visuals()
         self._save_current_dimensions()
@@ -537,9 +546,13 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             if self.upscayl_frame.winfo_manager():
                 self.upscayl_frame.pack_forget()
             if getattr(self, "_focused_control", None) == "upscayl":
-                self._focus_control(getattr(self, "_last_dim_col", "width"))
+                self._focus_control(
+                    getattr(self, "_last_dim_col", "width"),
+                    from_keyboard=getattr(self, "_keyboard_nav_active", False),
+                )
 
-    def _on_bundle_toggle(self):
+    def _on_bundle_toggle(self, from_keyboard: bool = False):
+        self._keyboard_nav_active = bool(from_keyboard)
         if self.bundle_var.get():
             self.bundle_folder_entry.pack(side="left", padx=(8, 0))
         else:
@@ -563,7 +576,8 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         self.resize_button.configure(text=self._get_button_text())
         self._validate_inputs()
 
-    def _on_mode_change(self, value: str):
+    def _on_mode_change(self, value: str, from_keyboard: bool = False):
+        self._keyboard_nav_active = bool(from_keyboard)
         mode = value.lower()
         self._save_current_dimensions()
         self._apply_mode(mode)
@@ -655,10 +669,21 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             self._last_dim_col = control
         self._refresh_focus_visuals()
 
+    def _on_mouse_interaction(self, event=None):
+        if not self._is_main_ui_interactive():
+            return
+        if getattr(self, "_keyboard_nav_active", False):
+            self._keyboard_nav_active = False
+            self._refresh_focus_visuals()
+
     def _refresh_focus_visuals(self):
         if not hasattr(self, "mode_focus_frame") or not self.mode_focus_frame.winfo_exists():
             return
-        c = getattr(self, "_focused_control", "mode")
+        c = (
+            getattr(self, "_focused_control", "mode")
+            if getattr(self, "_keyboard_nav_active", False)
+            else None
+        )
         self.mode_focus_frame.configure(
             border_color=("#3b8ed0", "#1f6aa5") if c == "mode" else self._unfocused_mode_border
         )
@@ -678,7 +703,12 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         else:
             self.resize_button.configure(border_width=0)
 
-    def _focus_control(self, control: str, select_all: bool = True):
+    def _focus_control(
+        self,
+        control: str,
+        select_all: bool = True,
+        from_keyboard: bool = False,
+    ):
         if not hasattr(self, "mode_switch"):
             return
         rows = self._get_visible_rows()
@@ -686,6 +716,7 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         if control not in visible:
             control = "mode"
 
+        self._keyboard_nav_active = bool(from_keyboard)
         self._focused_control = control
         if control in ("width", "height"):
             self._last_dim_col = control
@@ -695,12 +726,12 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         try:
             if control == "width":
                 if select_all:
-                    self.width_entry.focus_and_select_all()
+                    self.width_entry.focus_and_select_all(highlight=from_keyboard)
                 else:
                     self.width_entry.entry._entry.focus_set()
             elif control == "height":
                 if select_all:
-                    self.height_entry.focus_and_select_all()
+                    self.height_entry.focus_and_select_all(highlight=from_keyboard)
                 else:
                     self.height_entry.entry._entry.focus_set()
             elif control == "bundle_folder":
@@ -718,6 +749,8 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         if self._keyboard_bound:
             return
         self._keyboard_bound = True
+
+        self.bind_all("<ButtonPress-1>", self._on_mouse_interaction, add="+")
 
         targets = [
             self,
@@ -765,7 +798,10 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         if c == "mode":
             if self.mode_switch.get().lower() != "downscale":
                 self.mode_switch.set("Downscale")
-                self._on_mode_change("Downscale")
+                self._on_mode_change("Downscale", from_keyboard=True)
+            else:
+                self._keyboard_nav_active = True
+                self._refresh_focus_visuals()
             return "break"
         if c == "height":
             if (
@@ -773,12 +809,12 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
                 or self.height_entry.is_all_selected()
                 or self.height_entry.is_cursor_at_start()
             ):
-                self._focus_control("width")
+                self._focus_control("width", from_keyboard=True)
                 return "break"
             return None
         if c == "bundle_folder":
             if self._bundle_folder_can_exit_left():
-                self._focus_control("bundle")
+                self._focus_control("bundle", from_keyboard=True)
                 return "break"
             return None
         return None if c == "width" else "break"
@@ -790,7 +826,10 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         if c == "mode":
             if self.mode_switch.get().lower() != "upscale":
                 self.mode_switch.set("Upscale")
-                self._on_mode_change("Upscale")
+                self._on_mode_change("Upscale", from_keyboard=True)
+            else:
+                self._keyboard_nav_active = True
+                self._refresh_focus_visuals()
             return "break"
         if c == "width":
             if (
@@ -798,12 +837,12 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
                 or self.width_entry.is_all_selected()
                 or self.width_entry.is_cursor_at_end()
             ):
-                self._focus_control("height")
+                self._focus_control("height", from_keyboard=True)
                 return "break"
             return None
         if c == "bundle":
             if self.bundle_var.get() and self.bundle_folder_entry.winfo_manager():
-                self._focus_control("bundle_folder")
+                self._focus_control("bundle_folder", from_keyboard=True)
                 return "break"
             return "break"
         return None if c in ("height", "bundle_folder") else "break"
@@ -822,7 +861,7 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             target = self._last_dim_col if self._last_dim_col in target_row else "width"
         else:
             target = target_row[0]
-        self._focus_control(target)
+        self._focus_control(target, from_keyboard=True)
 
     def _on_key_up(self, event=None):
         if not self._is_main_ui_interactive():
@@ -846,19 +885,19 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
             return None
         c = self._focused_control
         if c == "mode":
-            self._focus_control("width")
+            self._focus_control("width", from_keyboard=True)
         elif c == "width":
             self._save_current_dimensions()
-            self._focus_control("height")
+            self._focus_control("height", from_keyboard=True)
         elif c == "height":
             self._save_current_dimensions()
             self._trigger_resize_if_ready()
         elif c == "upscayl":
             self.upscayl_var.set(not self.upscayl_var.get())
-            self._on_upscayl_toggle()
+            self._on_upscayl_toggle(from_keyboard=True)
         elif c == "bundle":
             self.bundle_var.set(not self.bundle_var.get())
-            self._on_bundle_toggle()
+            self._on_bundle_toggle(from_keyboard=True)
         elif c == "bundle_folder":
             self._save_current_dimensions()
             self._trigger_resize_if_ready()
@@ -875,13 +914,13 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         if c == "mode":
             next_mode = "Upscale" if self.mode_switch.get().lower() == "downscale" else "Downscale"
             self.mode_switch.set(next_mode)
-            self._on_mode_change(next_mode)
+            self._on_mode_change(next_mode, from_keyboard=True)
         elif c == "upscayl":
             self.upscayl_var.set(not self.upscayl_var.get())
-            self._on_upscayl_toggle()
+            self._on_upscayl_toggle(from_keyboard=True)
         elif c == "bundle":
             self.bundle_var.set(not self.bundle_var.get())
-            self._on_bundle_toggle()
+            self._on_bundle_toggle(from_keyboard=True)
         elif c == "resize":
             self._trigger_resize_if_ready()
         return "break"
@@ -895,7 +934,7 @@ class SizeWizApp(ctk.CTk, TkinterDnD.DnDWrapper if HAS_TKDND else object):
         c = self._focused_control
         idx = order.index(c) if c in order else 0
         next_idx = (idx - 1 if reverse else idx + 1) % len(order)
-        self._focus_control(order[next_idx])
+        self._focus_control(order[next_idx], from_keyboard=True)
         return "break"
 
     def _set_status(self, text: str, color: str = "gray"):

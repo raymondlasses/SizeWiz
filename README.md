@@ -61,14 +61,14 @@ Satisfying website upload constraints (e.g. *"Max dimensions: 1920x1080"* or *"M
   * **Acceleration Scaling**: Gentle drags provide precise 1-pixel steps, while faster drags accelerate to allow jumping between large resolutions instantly.
   * **Stylized Stepper Arrows**: Right-aligned `▲` and `▼` micro-buttons for exact adjustments, featuring hold-to-repeat for continuous incrementing/decrementing.
 * **Keyboard-First Navigation**:
-  * Navigate the entire interface using only **Arrow keys** and **Enter** (`Space` also toggles switches and checkboxes).
+  * Navigate the entire interface using only **Arrow keys** and **Enter** (`Space` also toggles switches and checkboxes), with subtle focus outlines that appear only during keyboard navigation.
   * `Left` / `Right` toggles `Downscale` ↔ `Upscale` on the mode switch, moves between `Width` and `Height`, and enters the custom bundle folder field.
   * `Up` / `Down` moves between the mode switch, dimension fields, checkboxes, and `Resize`.
   * `Enter` steps smoothly `Mode` → `Width` → `Height` → triggers **Resize** (or toggles a focused checkbox).
 * **Lightweight Local Upscayl AI Enhancement**:
   * When **Upscale** mode is selected, an **"Enhance with Upscayl AI"** checkbox appears directly beneath the dimension fields.
-  * **Zero App Bloat**: Auto-detects an existing Windows Upscayl Desktop installation first; otherwise downloads the minimal `upscayl-bin.exe` + `upscayl-lite-4x` runtime (~8.7 MB) once to `%APPDATA%\SizeWiz\ai\` and runs 100% locally offline thereafter.
-  * Runs 4× AI super-resolution on your Vulkan GPU, fits cleanly to your exact `Min Width × Min Height` bounds, and falls back gracefully to Bicubic if no Vulkan GPU is available.
+  * **Zero App Bloat**: Auto-detects an existing Windows Upscayl Desktop installation first; otherwise downloads the minimal `upscayl-bin.exe` + `4xLSDIRCompactC3` natural-contrast model (~7.6 MB total) once to `%APPDATA%\SizeWiz\ai\` and runs 100% locally offline thereafter.
+  * Runs 4× AI super-resolution on your Vulkan GPU with tone-preserving natural blending, fits cleanly to your exact `Min Width × Min Height` bounds, and falls back gracefully to Bicubic if no Vulkan GPU is available.
 * **Customizable Bundle Subfolder**: When 2 or more images are selected, ticking `"Bundle in folder"` reveals an adjacent input field to specify any custom subfolder name (default: `./SizeWiz/`).
 * **Seamless Background Auto-Updater**:
   * Automatically checks GitHub Releases for new updates without blocking or delaying application launch.

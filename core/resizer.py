@@ -39,6 +39,60 @@ class LanczosResizerEngine(BaseResizerEngine):
         return image.resize(target_size, filter_type)
 
 
+def _apply_tone_preserving_blend(
+    ai_img: Any,
+    orig_img: Any,
+    target_size: Tuple[int, int],
+    ai_strength: float = 0.80,
+) -> Any:
+    """
+    Preserves the original image's low-frequency brightness, contrast, and color
+    tone while keeping AI-reconstructed high-frequency detail, then gently blends
+    with smooth Bicubic output to avoid harsh GAN over-sharpening.
+    """
+    from PIL import Image, ImageFilter, ImageMath
+
+    strength = max(0.0, min(1.0, float(ai_strength)))
+    bicubic = orig_img.resize(target_size, Image.Resampling.BICUBIC)
+
+    has_alpha = ai_img.mode == "RGBA"
+    ai_alpha = ai_img.getchannel("A") if has_alpha else None
+
+    ai_rgb = ai_img.convert("RGB")
+    bicubic_rgb = bicubic.convert("RGB")
+
+    blur_radius = max(4.0, min(16.0, min(target_size) / 64.0))
+    ai_low = ai_rgb.filter(ImageFilter.GaussianBlur(radius=blur_radius))
+    base_low = bicubic_rgb.filter(ImageFilter.GaussianBlur(radius=blur_radius))
+
+    locked_bands = [
+        ImageMath.lambda_eval(
+            lambda d: d["convert"](
+                d["max"](
+                    d["min"](
+                        d["float"](d["a"]) + d["float"](d["bl"]) - d["float"](d["al"]),
+                        255,
+                    ),
+                    0,
+                ),
+                "L",
+            ),
+            a=ca,
+            al=cal,
+            bl=cbl,
+        )
+        for ca, cal, cbl in zip(ai_rgb.split(), ai_low.split(), base_low.split())
+    ]
+    tone_locked = Image.merge("RGB", locked_bands)
+    blended = Image.blend(bicubic_rgb, tone_locked, strength)
+
+    if has_alpha and ai_alpha is not None:
+        blended = blended.convert("RGBA")
+        blended.putalpha(ai_alpha)
+
+    return blended
+
+
 class AIResizerEngine(BaseResizerEngine):
     """Local Upscayl NCNN super-resolution upscaler with exact target-dimension fit."""
 
@@ -48,11 +102,13 @@ class AIResizerEngine(BaseResizerEngine):
         model_path: Optional[str] = None,
         tile_size: int = 0,
         timeout: int = 180,
+        ai_strength: float = 0.80,
     ):
         self.runtime = runtime
         self.model_path = model_path
         self.tile_size = tile_size
         self.timeout = timeout
+        self.ai_strength = ai_strength
 
     def resize(self, image: Any, target_size: Tuple[int, int], mode: str = "downscale") -> Any:
         if mode != "upscale":
@@ -136,7 +192,9 @@ class AIResizerEngine(BaseResizerEngine):
             )
             result = result.resize(target_size, resample)
 
-        return result
+        return _apply_tone_preserving_blend(
+            result, image, target_size, ai_strength=self.ai_strength
+        )
 
 
 def calculate_target_dimensions(

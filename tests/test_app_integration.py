@@ -208,5 +208,47 @@ class TestAppIntegration(unittest.TestCase):
 
         app.destroy()
 
+    def test_focus_outlines_only_visible_for_keyboard(self):
+        app = SizeWizApp(initial_files=[str(self.f1), str(self.f2)])
+        app.update()
+
+        # On initial launch, keyboard_nav_active must be False -> no blue borders anywhere
+        self.assertFalse(app._keyboard_nav_active)
+        self.assertEqual(app.mode_focus_frame.cget("border_color"), app._unfocused_mode_border)
+        self.assertEqual(app.width_entry.cget("border_color"), ("gray70", "#3a3a3a"))
+        self.assertEqual(app.resize_button.cget("border_width"), 0)
+
+        # Mouse interactions keep blue borders hidden
+        app.mode_switch.set("Upscale")
+        app._on_mode_change("Upscale")
+        self.assertFalse(app._keyboard_nav_active)
+        self.assertEqual(app.mode_focus_frame.cget("border_color"), app._unfocused_mode_border)
+
+        app._on_widget_focus("width")
+        self.assertFalse(app._keyboard_nav_active)
+        self.assertEqual(app.width_entry.cget("border_color"), ("gray70", "#3a3a3a"))
+
+        app._on_upscayl_toggle()
+        self.assertFalse(app._keyboard_nav_active)
+
+        # Keyboard navigation enables blue border on active control
+        app._on_key_down()  # moves from upscayl -> bundle
+        self.assertTrue(app._keyboard_nav_active)
+        self.assertEqual(app._focused_control, "bundle")
+        self.assertEqual(app.bundle_checkbox.cget("border_color"), ("#3b8ed0", "#1f6aa5"))
+
+        app._on_key_up()  # upscayl
+        app._on_key_up()  # width
+        self.assertEqual(app._focused_control, "width")
+        self.assertEqual(app.width_entry.cget("border_color"), ("#3b8ed0", "#1f6aa5"))
+
+        # Mouse click clears keyboard focus outlines immediately
+        app._on_mouse_interaction()
+        self.assertFalse(app._keyboard_nav_active)
+        self.assertEqual(app.width_entry.cget("border_color"), ("gray70", "#3a3a3a"))
+        self.assertEqual(app.mode_focus_frame.cget("border_color"), app._unfocused_mode_border)
+
+        app.destroy()
+
 if __name__ == "__main__":
     unittest.main()

@@ -115,5 +115,16 @@ class TestWidgets(unittest.TestCase):
         w.set_focus_highlight(True)
         w.set_focus_highlight(False)
 
+        # highlight_on_focus=False keeps neutral border on mouse focus
+        w_no_hl = ScrubbableNumberEntry(
+            self.app, default_val="800", highlight_on_focus=False
+        )
+        w_no_hl.pack()
+        self.app.update()
+        w_no_hl._on_focus_in()
+        self.assertEqual(w_no_hl.cget("border_color"), ("gray70", "#3a3a3a"))
+        w_no_hl.focus_and_select_all(highlight=False)
+        self.assertEqual(w_no_hl.cget("border_color"), ("gray70", "#3a3a3a"))
+
 if __name__ == "__main__":
     unittest.main()

@@ -19,8 +19,15 @@ class UpscaylRuntime(NamedTuple):
     source: str  # "cache" or "system"
 
 
-DEFAULT_MODEL_NAME = "upscayl-lite-4x"
-FALLBACK_MODEL_NAMES = ("upscayl-lite-4x", "upscayl-standard-4x", "realesrgan-x4plus")
+DEFAULT_MODEL_NAME = "4xLSDIRCompactC3"
+SYSTEM_MODEL_NAMES = (
+    "4xLSDIRCompactC3",
+    "high-fidelity-4x",
+    "ultramix-balanced-4x",
+    "upscayl-standard-4x",
+    "upscayl-lite-4x",
+)
+FALLBACK_MODEL_NAMES = SYSTEM_MODEL_NAMES
 
 UPSCAYL_ASSET_URLS: Tuple[Tuple[str, str, int], ...] = (
     (
@@ -34,14 +41,14 @@ UPSCAYL_ASSET_URLS: Tuple[Tuple[str, str, int], ...] = (
         196688,
     ),
     (
-        "models/upscayl-lite-4x.bin",
-        "https://raw.githubusercontent.com/upscayl/upscayl/main/resources/models/upscayl-lite-4x.bin",
-        2435272,
+        "models/4xLSDIRCompactC3.bin",
+        "https://raw.githubusercontent.com/upscayl/custom-models/main/models/4xLSDIRCompactC3.bin",
+        1247368,
     ),
     (
-        "models/upscayl-lite-4x.param",
-        "https://raw.githubusercontent.com/upscayl/upscayl/main/resources/models/upscayl-lite-4x.param",
-        5019,
+        "models/4xLSDIRCompactC3.param",
+        "https://raw.githubusercontent.com/upscayl/custom-models/main/models/4xLSDIRCompactC3.param",
+        2767,
     ),
 )
 
@@ -75,7 +82,7 @@ def _find_model_in_dir(models_dir: Path) -> Optional[str]:
     """Returns the preferred available model name in models_dir, or None."""
     if not models_dir.is_dir():
         return None
-    for name in FALLBACK_MODEL_NAMES:
+    for name in SYSTEM_MODEL_NAMES:
         if _has_valid_model(models_dir, name):
             return name
     return None
@@ -108,12 +115,11 @@ def detect_local_upscayl(
     cache_dll = cache / "bin" / "vcomp140.dll"
     cache_models = cache / "models"
     if _is_nonempty_file(cache_bin) and _is_nonempty_file(cache_dll):
-        model_name = _find_model_in_dir(cache_models)
-        if model_name:
+        if _has_valid_model(cache_models, DEFAULT_MODEL_NAME):
             return UpscaylRuntime(
                 binary_path=cache_bin,
                 models_dir=cache_models,
-                model_name=model_name,
+                model_name=DEFAULT_MODEL_NAME,
                 source="cache",
             )
 
